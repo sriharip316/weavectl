@@ -47,7 +47,7 @@ contexts:
     api-key: root-key-1
   prod:
     server: https://weaviate.example.com
-    api-key: ${PROD_KEY}   # literal value; expand secrets out of band
+    api-key: ${PROD_KEY} # literal value; expand secrets out of band
 ```
 
 Use `--no-config` to bypass `~/.weavectl/config.yaml` entirely.
@@ -96,6 +96,7 @@ weavectl get backups --backend B [ID] # backups on a backend (ID shows one statu
 Both singular and plural resource names are supported (`collection`/`collections`, `role`/`roles`, `user`/`users`, `alias`/`aliases`, `tenant`/`tenants`, `shard`/`shards`, `node`/`nodes`).
 
 Output formats with `-o`:
+
 - `-o table` (default, or `-o wide`): aligned columnar output.
   - `collections`: `NAME`, `VECTORIZER`, `REPLICATION`, `SHARDS`, `PROPERTIES`, `MULTI-TENANT`
   - `roles`: `NAME`, `PERMISSIONS`
@@ -109,6 +110,7 @@ Output formats with `-o`:
 - `-o yaml` (or `-o yml`): API-native YAML (single document or `---` separated).
 
 Because `-o yaml` outputs API-native definitions, output round-trips cleanly:
+
 ```bash
 weavectl get collection Articles -o yaml > articles.yaml
 # edit articles.yaml ...
@@ -140,6 +142,7 @@ weavectl apply -f manifest.yaml             # from file or "-" (stdin)
 
 Manifests are **raw Weaviate definitions** (JSON or YAML; multi-document
 YAML separated by `---`). The kind is detected from the shape:
+
 - `class` → collection
 - `name` + `permissions` → role
 - `userId` → user
@@ -230,10 +233,10 @@ manifest is the raw backup API body plus `backend`/`id` scoping fields:
 
 ```yaml
 # examples/backup-articles.yaml
-kind: Backup          # optional: backend+id is detected as a backup
+kind: Backup # optional: backend+id is detected as a backup
 backend: filesystem
 id: articles-snapshot
-include: [Articles]   # or exclude: [...]; wildcards allowed; omit for all
+include: [Articles] # or exclude: [...]; wildcards allowed; omit for all
 config:
   CPUPercentage: 60
 ```
@@ -387,5 +390,4 @@ scripts/           integration test suite
 No data-plane operations (objects, batches, GraphQL, search, aggregate).
 Classifications, replication repair, OIDC groups, namespaces, and
 deactivate's `revoke_key` option are not implemented
-(the REST endpoints exist in `weaviate_api.json` if you want to extend;
-user rotate-key is implemented as `weavectl rotate user`).
+(user rotate-key is implemented as `weavectl rotate user`).

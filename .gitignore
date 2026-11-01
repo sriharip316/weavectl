@@ -36,5 +36,3 @@ go.work.sum
 # Build output
 /bin/
 /dist/
-
-weaviate_api.json
