@@ -469,6 +469,29 @@ run() { # the whole suite: the command surface, then the S3 backup checks.
 	wx restore status filesystem articles-snapshot | expect_in "SUCCESS" "restore completed"
 	wx get collection articles | expect_in "Articles" "collection restored"
 
+	step "config: list contexts and switch the default"
+	local contexts_file
+	contexts_file=$(mktemp /tmp/weavectl-contexts-XXXXXX.yaml)
+	cat > "$contexts_file" <<-EOF
+		contexts:
+		  live:
+		    server: $SERVER
+		    api-key: $API_KEY
+		  dead:
+		    server: http://127.0.0.1:1
+		EOF
+	wx config get-contexts --config "$contexts_file" | expect_in "dead" "config get-contexts"
+	wx config use-context dead --config "$contexts_file" | expect_in 'context "dead" set as default' "config use-context"
+	# The suite exports WEAVECTL_SERVER/WEAVECTL_API_KEY, which outrank the
+	# config file: unset them to prove later commands follow the new default.
+	expect_fail_in "connection refused" "commands follow the new default context" \
+		env -u WEAVECTL_SERVER -u WEAVECTL_API_KEY "$WEAVECTL" --config "$contexts_file" version
+	wx config use-context live --config "$contexts_file" | expect_in 'context "live" set as default' "config use-context back"
+	(unset WEAVECTL_SERVER WEAVECTL_API_KEY; wx --config "$contexts_file" version) \
+		| expect_in "Weaviate 1.40" "default context reaches the server"
+	wx config get-contexts --config "$contexts_file" | expect_in '*        live' "get-contexts marks the new default"
+	rm -f "$contexts_file"
+
 	step "error paths"
 	expect_fail_in "(NotFound)" "get missing collection" "$WEAVECTL" get collection does_not_exist
 	expect_fail_in "(NotFound)" "delete missing collection" "$WEAVECTL" delete collection does_not_exist

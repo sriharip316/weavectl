@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/sriharip316/weavectl/internal/config"
 )
 
 // mockServer provides an in-memory Weaviate REST API for testing all CLI commands.
@@ -1251,5 +1253,200 @@ contexts:
 	_, _, err = executeCommand([]string{"version", "--config", configPath, "--no-config", "--server", srv.URL})
 	if err != nil {
 		t.Fatalf("--no-config with --server: %v", err)
+	}
+}
+
+func TestCLI_ConfigGetContexts(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	_ = os.WriteFile(configPath, []byte(`current-context: dev
+contexts:
+  dev:
+    server: http://dev:8080
+    api-key: dev-key
+  prod:
+    server: https://prod.example.com
+    api-key: prod-key
+`), 0o644)
+
+	// Table: sorted by name, the default marked, no API key.
+	table, _, err := executeCommand([]string{"config", "get-contexts", "--config", configPath})
+	if err != nil {
+		t.Fatalf("config get-contexts: %v", err)
+	}
+	want := `CURRENT  NAME  SERVER
+-------  ----  ------------------------
+*        dev   http://dev:8080
+         prod  https://prod.example.com
+`
+	if table != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", table, want)
+	}
+
+	// JSON: an array whatever the count, current flagged.
+	listOut, _, err := executeCommand([]string{"config", "get-contexts", "--config", configPath, "-o", "json"})
+	if err != nil {
+		t.Fatalf("config get-contexts -o json: %v", err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal([]byte(listOut), &list); err != nil {
+		t.Fatalf("not a JSON array: %v\n%s", err, listOut)
+	}
+	if len(list) != 2 || list[0]["name"] != "dev" || list[0]["current"] != true || list[1]["current"] != false {
+		t.Fatalf("unexpected items: %v", list)
+	}
+	yamlOut, _, err := executeCommand([]string{"config", "get-contexts", "--config", configPath, "-o", "yaml"})
+	if err != nil || !strings.Contains(yamlOut, "name: prod") {
+		t.Fatalf("config get-contexts -o yaml: %v\n%s", err, yamlOut)
+	}
+
+	// A named lookup prints that context alone: one row, or a bare object.
+	out, _, err := executeCommand([]string{"config", "get-contexts", "prod", "--config", configPath})
+	if err != nil {
+		t.Fatalf("config get-contexts prod: %v", err)
+	}
+	if want := `CURRENT  NAME  SERVER
+-------  ----  ------------------------
+         prod  https://prod.example.com
+`; out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+	single, _, err := executeCommand([]string{"config", "get-contexts", "prod", "--config", configPath, "-o", "json"})
+	if err != nil {
+		t.Fatalf("config get-contexts prod -o json: %v", err)
+	}
+	if !strings.HasPrefix(strings.TrimSpace(single), "{") || !strings.Contains(single, `"name": "prod"`) {
+		t.Fatalf("expected a bare object for the named lookup, got %q", single)
+	}
+
+	// The API key never reaches the output, in any format.
+	for _, output := range []string{table, listOut, yamlOut, out, single} {
+		if strings.Contains(output, "-key") {
+			t.Fatalf("API key leaked into the output: %q", output)
+		}
+	}
+
+	// An unknown name is an error naming the context.
+	_, _, err = executeCommand([]string{"config", "get-contexts", "nope", "--config", configPath})
+	if err == nil || !strings.Contains(err.Error(), `context "nope" not found`) {
+		t.Fatalf("expected a not-found error, got %v", err)
+	}
+
+	// --no-config opts out of the very file being listed.
+	_, _, err = executeCommand([]string{"config", "get-contexts", "--no-config"})
+	if err == nil || !strings.Contains(err.Error(), "--no-config") {
+		t.Fatalf("expected --no-config to be refused, got %v", err)
+	}
+
+	// No config file yet: the header alone, and no error.
+	t.Setenv("HOME", t.TempDir())
+	out, _, err = executeCommand([]string{"config", "get-contexts"})
+	if err != nil || out != "CURRENT  NAME  SERVER\n-------  ----  ------\n" {
+		t.Fatalf("without a config file: got %q, %v", out, err)
+	}
+
+	// A current-context naming no context must not block the listing.
+	dangling := filepath.Join(t.TempDir(), "config.yaml")
+	_ = os.WriteFile(dangling, []byte("current-context: gone\ncontexts:\n  dev:\n    server: http://dev:8080\n"), 0o644)
+	out, _, err = executeCommand([]string{"config", "get-contexts", "--config", dangling})
+	if err != nil || !strings.Contains(out, "dev") || strings.Contains(out, "*") {
+		t.Fatalf("dangling current-context: got %q, %v", out, err)
+	}
+}
+
+func TestCLI_ConfigUseContext(t *testing.T) {
+	mock := newMockServer()
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+
+	// The environment outranks the config file, so keep the developer's
+	// shell out of what the contexts resolve to.
+	t.Setenv(config.EnvServer, "")
+	t.Setenv(config.EnvAPIKey, "")
+
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	original := fmt.Sprintf(`current-context: dev
+contexts:
+  dev:
+    server: %s
+    api-key: my-key
+  prod:
+    server: http://127.0.0.1:1
+`, srv.URL)
+	if err := os.WriteFile(configPath, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// version resolves its connection from the default context only.
+	version := func() error {
+		_, _, err := executeCommand([]string{"version", "--config", configPath})
+		return err
+	}
+	if err := version(); err != nil {
+		t.Fatalf("version with the dev default: %v", err)
+	}
+
+	out, _, err := executeCommand([]string{"config", "use-context", "prod", "--config", configPath})
+	if err != nil {
+		t.Fatalf("config use-context: %v", err)
+	}
+	if !strings.Contains(out, `context "prod" set as default`) {
+		t.Fatalf("unexpected output: %q", out)
+	}
+
+	// Later commands follow the new default, which points at a dead port.
+	if err := version(); err == nil {
+		t.Fatal("expected the connection to follow the new default context")
+	}
+
+	// --context still overrides the default for a single command.
+	if _, _, err := executeCommand([]string{"version", "--config", configPath, "--context", "dev"}); err != nil {
+		t.Fatalf("--context should override the default: %v", err)
+	}
+
+	// The listing shows the marker move.
+	out, _, err = executeCommand([]string{"config", "get-contexts", "--config", configPath})
+	if err != nil {
+		t.Fatalf("config get-contexts: %v", err)
+	}
+	want := fmt.Sprintf("CURRENT  NAME  SERVER\n-------  ----  %s\n         dev   %s\n*        prod  http://127.0.0.1:1\n",
+		strings.Repeat("-", len(srv.URL)), srv.URL)
+	if out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+
+	// Only the current-context line changed.
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := string(data), strings.Replace(original, "current-context: dev", "current-context: prod", 1); got != want {
+		t.Fatalf("config file after the switch:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Switching back restores the connection.
+	if _, _, err := executeCommand([]string{"config", "use-context", "dev", "--config", configPath}); err != nil {
+		t.Fatalf("config use-context dev: %v", err)
+	}
+	if err := version(); err != nil {
+		t.Fatalf("version after switching back: %v", err)
+	}
+
+	// An unknown context is rejected and changes nothing.
+	before, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = executeCommand([]string{"config", "use-context", "nope", "--config", configPath})
+	if err == nil || !strings.Contains(err.Error(), `context "nope" not found`) {
+		t.Fatalf("expected a not-found error, got %v", err)
+	}
+	if after, err := os.ReadFile(configPath); err != nil || string(after) != string(before) {
+		t.Fatalf("the config file changed: %v\n%s", err, after)
+	}
+
+	// --no-config opts out of the very file being changed.
+	_, _, err = executeCommand([]string{"config", "use-context", "prod", "--no-config"})
+	if err == nil || !strings.Contains(err.Error(), "--no-config") {
+		t.Fatalf("expected --no-config to be refused, got %v", err)
 	}
 }

@@ -49,28 +49,34 @@ WEAVECTL_API_KEY environment variables, then the named context in
 		newDeleteCommand(),
 		newRotateCommand(),
 		newRestoreCommand(),
+		newConfigCommand(),
 		newVersionCommand(),
 	)
 	return root
 }
 
-// newClient resolves configuration for the executing command and returns a
-// ready API client. Flags are read from cmd so concurrent command executions
-// never share state.
-func newClient(cmd *cobra.Command) (*client.Client, error) {
+// configOptions reads the connection flags of the executing command. Flags
+// are read from cmd so concurrent command executions never share state.
+func configOptions(cmd *cobra.Command) config.Options {
 	f := cmd.Flags()
 	server, _ := f.GetString("server")
 	apiKey, _ := f.GetString("api-key")
 	contextName, _ := f.GetString("context")
 	configPath, _ := f.GetString("config")
 	noConfig, _ := f.GetBool("no-config")
-	cfg, err := config.Load(config.Options{
+	return config.Options{
 		ServerFlag:   server,
 		APIKeyFlag:   apiKey,
 		ContextFlag:  contextName,
 		ConfigPath:   configPath,
 		NoConfigFile: noConfig,
-	})
+	}
+}
+
+// newClient resolves configuration for the executing command and returns a
+// ready API client.
+func newClient(cmd *cobra.Command) (*client.Client, error) {
+	cfg, err := config.Load(configOptions(cmd))
 	if err != nil {
 		return nil, err
 	}

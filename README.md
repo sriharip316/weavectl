@@ -52,6 +52,16 @@ contexts:
 
 Use `--no-config` to bypass `~/.weavectl/config.yaml` entirely.
 
+To see the contexts and change the default without editing the file:
+
+```bash
+weavectl config get-contexts       # * marks the default; API keys are never printed
+weavectl config use-context prod   # points current-context at an existing context
+```
+
+`--context NAME` overrides the default for one command; `use-context`
+changes it for every later one.
+
 Credentials are sent as `Authorization: Bearer <key>`, which covers both
 Weaviate API keys and OIDC bearer tokens.
 
@@ -308,6 +318,25 @@ weavectl restore filesystem snap-1 [--include A,B | --exclude C] \
 manifests (with the backed-up classes as `include`), so exported YAML
 re-applies cleanly — see the backup round-trip in `scripts/integration.sh`.
 
+### config — view or modify the config file
+
+```bash
+weavectl config get-contexts [NAME]   # contexts in the config file, * marking the default
+weavectl config use-context NAME      # make NAME the default context
+```
+
+Both act on the file `--config` selects (default `~/.weavectl/config.yaml`)
+and refuse to run with `--no-config`.
+
+- `get-contexts` lists every context sorted by name with its server, or just
+  `NAME`'s, and takes `-o json` / `-o yaml` like `get`. API keys are never
+  printed.
+- `use-context` points `current-context` at `NAME`, which must already exist
+  — contexts are created by editing the file. It is the only command that
+  writes the config file, and it rewrites just that one value: comments, key
+  order and unknown fields are kept. Flags and environment variables still
+  outrank the default for any single command.
+
 ### completion — shell autocompletion
 
 ```bash
@@ -374,13 +403,13 @@ make clean          # clean bin, dist, and coverage.out
 Project layout:
 
 ```
-cmd/               cobra commands (get/create/apply/delete/rotate/restore/version)
+cmd/               cobra commands (get/create/apply/delete/rotate/restore/config/version)
 internal/client/   HTTP client: bearer auth, error normalization, 404 detection
 internal/weaviate/ typed wrappers per resource group
 internal/manifest/ manifest loading, multi-doc YAML, kind detection
 internal/apply/    per-kind create-or-update orchestration
 internal/printer/  table / json / yaml output
-internal/config/   flags > env > config-file contexts
+internal/config/   flags > env > config-file contexts; get-contexts / use-context
 examples/          ready-to-apply manifest definitions
 scripts/           integration test suite
 ```
